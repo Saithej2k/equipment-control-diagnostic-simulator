@@ -16,8 +16,11 @@ GATEWAY_SOURCES := \
 	gateway/src/device_node.cpp \
 	gateway/src/event_log.cpp \
 	gateway/src/fault_injector.cpp \
+	gateway/src/gateway_types.cpp \
+	gateway/src/gem_service.cpp \
 	gateway/src/gateway_controller.cpp \
 	gateway/src/recipe.cpp \
+	gateway/src/secs_item.cpp \
 	gateway/src/main.cpp
 
 FIRMWARE_SOURCES := \
@@ -33,7 +36,7 @@ FIRMWARE_SOURCES := \
 GATEWAY_OBJECTS := $(GATEWAY_SOURCES:%.cpp=$(BUILD_DIR)/%.o)
 FIRMWARE_OBJECTS := $(FIRMWARE_SOURCES:%.c=$(BUILD_DIR)/%.o)
 
-.PHONY: all gateway firmware-smoke test replay clean
+.PHONY: all gateway firmware-smoke test replay rf-replay secs-test clean
 
 all: gateway firmware-smoke
 
@@ -55,6 +58,9 @@ $(BUILD_DIR)/%.o: %.c
 
 test: all
 	./scripts/run_smoke.sh
+
+secs-test: gateway
+	./scripts/run_secs_validation.sh
 
 replay: gateway
 	$(BUILD_DIR)/gateway-sim \

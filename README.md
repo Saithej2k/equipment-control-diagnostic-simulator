@@ -1,12 +1,12 @@
 # Equipment Control and Diagnostic Simulator
 
 An end-to-end simulator for a test bench made of STM32-style FreeRTOS device
-nodes, a Linux control gateway, deterministic CAN fault replay, and a WPF
-diagnostic workbench.
+nodes, a Linux control gateway with HSMS/SECS/GEM, deterministic CAN fault
+replay, and a WPF diagnostic workbench.
 
 ## System Model
 
-The simulator coordinates six device nodes over a virtual CAN bus:
+The simulator coordinates seven device nodes over a virtual CAN bus:
 
 - robot axis
 - servo motor
@@ -14,11 +14,14 @@ The simulator coordinates six device nodes over a virtual CAN bus:
 - flow controller
 - pressure sensor
 - temperature sensor
+- RF generator
 
 The Linux gateway drives each node through initialization, calibration, homing,
-recipe execution, alarm handling, shutdown, and recovery states. It records a
-JSONL event stream that can be replayed or opened in the desktop workbench for
-test-bench troubleshooting.
+recipe execution, alarm handling, shutdown, and recovery states. The RF
+generator follows `OFF -> STANDBY -> RAMP -> MATCH_TUNE -> REGULATE` with
+interlock-driven `FAULT` and `SAFE` handling. The gateway records a JSONL event
+stream that can be replayed or opened in the desktop workbench for test-bench
+troubleshooting.
 
 ## Repository Layout
 
@@ -31,6 +34,7 @@ test-bench troubleshooting.
 | `recipes` | Deterministic recipe definitions |
 | `ui/DiagnosticWorkbench` | C#/.NET WPF log viewer and troubleshooting UI |
 | `scripts` | Validation helpers |
+| `docs` | State-machine, CANopen, and GEM notes |
 
 ## Build And Run
 
@@ -39,6 +43,7 @@ The host simulator builds with a C++20 compiler and `make`.
 ```bash
 make
 make test
+make secs-test
 ```
 
 Run a nominal recipe:
@@ -54,6 +59,18 @@ Run a deterministic fault replay:
 
 ```bash
 make replay
+make rf-replay
+```
+
+Run the HSMS/SECS/GEM endpoint manually:
+
+```bash
+./build/gateway-sim \
+  --config configs/bench.cfg \
+  --recipe recipes/axis_flow_recipe.csv \
+  --log build/secs-gem-events.jsonl \
+  --secs-port 55007 \
+  --host-controlled
 ```
 
 On Windows, build the diagnostic workbench:
@@ -81,9 +98,10 @@ Supported actions include:
 - `corrupt`: perturb a matching frame payload
 - `stale`: hold a node measurement for `value` ticks
 - `limit`: override a node setpoint to provoke a limit violation
+- `mismatch`: force the RF generator match network into high reflected power
+- `over_temp`: force the RF generator over-temperature interlock
 - `invalid_transition`: send an out-of-sequence command
 - `interrupt_recipe`: abort execution and drive recovery
 
 All replay decisions are deterministic and logged with tick, source, node,
 state, event type, frame id, and message text.
-

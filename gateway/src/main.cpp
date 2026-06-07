@@ -9,7 +9,8 @@ namespace {
 void printUsage(const char *program)
 {
     std::cerr << "usage: " << program
-              << " [--config path] [--recipe path] [--fault path] [--log path]\n";
+              << " [--config path] [--recipe path] [--fault path] [--log path]"
+              << " [--secs-port port] [--host-controlled]\n";
 }
 
 } // namespace
@@ -35,6 +36,10 @@ int main(int argc, char **argv)
             options.faultPath = requireValue(arg);
         } else if (arg == "--log") {
             options.logPath = requireValue(arg);
+        } else if (arg == "--secs-port") {
+            options.secsPort = static_cast<uint16_t>(std::stoul(requireValue(arg)));
+        } else if (arg == "--host-controlled") {
+            options.hostControlled = true;
         } else if (arg == "--help" || arg == "-h") {
             printUsage(argv[0]);
             return 0;
@@ -52,4 +57,3 @@ int main(int argc, char **argv)
         return 1;
     }
 }
-
