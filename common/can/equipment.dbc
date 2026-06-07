@@ -1,0 +1,49 @@
+VERSION "equipment-control-diagnostic-simulator"
+
+NS_ :
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+
+BS_:
+
+BU_: Gateway Axis Servo Pump FlowController PressureSensor TemperatureSensor
+
+BO_ 257 AxisCommand: 8 Gateway
+ SG_ NodeId : 0|8@1+ (1,0) [1|6] "" Axis
+ SG_ Command : 8|8@1+ (1,0) [0|6] "" Axis
+ SG_ SetpointScaled : 16|16@1- (0.1,0) [-3276.8|3276.7] "" Axis
+ SG_ Sequence : 32|16@1+ (1,0) [0|65535] "" Axis
+ SG_ Crc : 48|8@1+ (1,0) [0|255] "" Axis
+
+BO_ 258 ServoCommand: 8 Gateway
+ SG_ NodeId : 0|8@1+ (1,0) [1|6] "" Servo
+ SG_ Command : 8|8@1+ (1,0) [0|6] "" Servo
+ SG_ SetpointScaled : 16|16@1- (0.1,0) [-3276.8|3276.7] "" Servo
+ SG_ Sequence : 32|16@1+ (1,0) [0|65535] "" Servo
+ SG_ Crc : 48|8@1+ (1,0) [0|255] "" Servo
+
+BO_ 385 AxisHeartbeat: 8 Axis
+ SG_ NodeId : 0|8@1+ (1,0) [1|6] "" Gateway
+ SG_ State : 8|8@1+ (1,0) [0|9] "" Gateway
+ SG_ Alarm : 16|8@1+ (1,0) [0|5] "" Gateway
+ SG_ Sequence : 24|16@1+ (1,0) [0|65535] "" Gateway
+
+BO_ 577 AxisMeasurement: 8 Axis
+ SG_ NodeId : 0|8@1+ (1,0) [1|6] "" Gateway
+ SG_ State : 8|8@1+ (1,0) [0|9] "" Gateway
+ SG_ ValueScaled : 16|16@1- (0.1,0) [-3276.8|3276.7] "" Gateway
+ SG_ Sequence : 32|16@1+ (1,0) [0|65535] "" Gateway
+
+BO_ 769 AxisAlarm: 8 Axis
+ SG_ NodeId : 0|8@1+ (1,0) [1|6] "" Gateway
+ SG_ Alarm : 8|8@1+ (1,0) [0|5] "" Gateway
+ SG_ State : 16|8@1+ (1,0) [0|9] "" Gateway
+ SG_ Sequence : 24|16@1+ (1,0) [0|65535] "" Gateway
+
+VAL_ 257 Command 0 "None" 1 "Initialize" 2 "Calibrate" 3 "Home" 4 "Execute" 5 "Shutdown" 6 "Recover";
+VAL_ 385 State 0 "Offline" 1 "Initializing" 2 "Ready" 3 "Calibrating" 4 "Homing" 5 "Homed" 6 "Executing" 7 "Alarm" 8 "Shutdown" 9 "Recovering";
+VAL_ 769 Alarm 0 "None" 1 "InvalidTransition" 2 "LimitViolation" 3 "StaleMeasurement" 4 "FrameError" 5 "RecipeInterrupted";
+
