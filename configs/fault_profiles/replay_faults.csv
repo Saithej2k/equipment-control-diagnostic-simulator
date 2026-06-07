@@ -1,0 +1,8 @@
+tick,action,frame_id,node_id,value,notes
+4,drop,0x101,1,0,drop first axis calibration command
+12,delay,0x242,2,3,delay servo measurement response
+18,stale,0x245,5,4,hold pressure sensor measurement
+26,limit,0x000,4,6.2,flow command exceeds configured limit
+34,invalid_transition,0x000,2,0,send execute to servo outside homed path
+43,interrupt_recipe,0x000,0,0,interrupt recipe and enter recovery
+

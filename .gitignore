@@ -1,0 +1,13 @@
+build/
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.log
+*.jsonl
+*.tmp
+*.swp
+.DS_Store
+

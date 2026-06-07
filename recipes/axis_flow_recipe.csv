@@ -1,0 +1,6 @@
+step,duration_ticks,axis_mm,servo_deg,pump_rpm,flow_lpm,pressure_kpa,temp_c
+prime,8,0,0,800,1.2,45,24
+move_to_load,10,125,35,1400,2.4,95,31
+dispense,12,180,48,1800,3.1,118,36
+return_home,8,0,0,900,1.0,60,29
+
