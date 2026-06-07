@@ -1,0 +1,287 @@
+#include "gateway_controller.hpp"
+
+#include <algorithm>
+#include <iostream>
+#include <stdexcept>
+#include <utility>
+
+namespace ecd {
+namespace {
+
+constexpr uint8_t firstNode = ECD_NODE_AXIS;
+constexpr uint8_t lastNode = ECD_NODE_TEMPERATURE;
+
+bool isDeviceResponse(const CanFrame &frame)
+{
+    return frame.kind == MessageKind::Heartbeat || frame.kind == MessageKind::Measurement || frame.kind == MessageKind::Alarm;
+}
+
+} // namespace
+
+GatewayController::GatewayController(GatewayOptions options)
+    : options_(std::move(options)),
+      config_(loadBenchConfig(options_.configPath)),
+      recipe_(loadRecipe(options_.recipePath)),
+      faults_(FaultInjector::load(options_.faultPath)),
+      logger_(options_.logPath)
+{
+    nodes_.emplace(ECD_NODE_AXIS, DeviceNode(ECD_NODE_AXIS, "robot_axis", limitForNode(config_, ECD_NODE_AXIS), 0.34, true));
+    nodes_.emplace(ECD_NODE_SERVO, DeviceNode(ECD_NODE_SERVO, "servo_motor", limitForNode(config_, ECD_NODE_SERVO), 0.42, true));
+    nodes_.emplace(ECD_NODE_PUMP, DeviceNode(ECD_NODE_PUMP, "pump", limitForNode(config_, ECD_NODE_PUMP), 0.24, false));
+    nodes_.emplace(ECD_NODE_FLOW, DeviceNode(ECD_NODE_FLOW, "flow_controller", limitForNode(config_, ECD_NODE_FLOW), 0.30, false));
+    nodes_.emplace(ECD_NODE_PRESSURE, DeviceNode(ECD_NODE_PRESSURE, "pressure_sensor", limitForNode(config_, ECD_NODE_PRESSURE), 0.48, false));
+    nodes_.emplace(ECD_NODE_TEMPERATURE, DeviceNode(ECD_NODE_TEMPERATURE, "temperature_sensor", limitForNode(config_, ECD_NODE_TEMPERATURE), 0.18, false));
+
+    for (uint8_t nodeId = firstNode; nodeId <= lastNode; ++nodeId) {
+        lastMeasurementTick_[nodeId] = -1;
+    }
+}
+
+int GatewayController::run()
+{
+    logger_.log(0, "gateway", "SIMULATION_START", "loading bench config and recipe");
+    if (faults_.enabled()) {
+        logger_.log(0, "gateway", "FAULT_PROFILE", "deterministic fault replay enabled", 0, ECD_STATE_OFFLINE, std::nullopt, "warn");
+    }
+
+    const int nominalStopTick = 14 + recipe_.totalDurationTicks();
+    const int maxTicks = nominalStopTick + config_.recoveryHoldTicks + 20;
+
+    for (int tick = 0; tick <= maxTicks && phase_ != Phase::Complete; ++tick) {
+        releaseDelayed(tick);
+        applyScheduledFaults(tick);
+
+        if (tick == 0) {
+            phase_ = Phase::Initialize;
+            sendCommandToAll(tick, ECD_COMMAND_INITIALIZE, 0.0);
+        } else if (tick == 4 && phase_ == Phase::Initialize) {
+            phase_ = Phase::Calibrate;
+            sendCommandToAll(tick, ECD_COMMAND_CALIBRATE, 0.0);
+        } else if (tick == 8 && phase_ == Phase::Calibrate) {
+            phase_ = Phase::Home;
+            sendCommand(tick, ECD_NODE_AXIS, ECD_COMMAND_HOME, 0.0);
+            sendCommand(tick, ECD_NODE_SERVO, ECD_COMMAND_HOME, 0.0);
+        } else if (tick == 10 && phase_ == Phase::Home) {
+            phase_ = Phase::Execute;
+            executionStartTick_ = tick;
+        }
+
+        if (phase_ == Phase::Execute && allReadyForExecution()) {
+            if (!systemReadyLogged_) {
+                logger_.log(tick, "gateway", "SYSTEM_READY", "all nodes ready for recipe execution");
+                systemReadyLogged_ = true;
+            }
+
+            const int executionTick = tick - executionStartTick_;
+            if (const auto *step = activeStep(executionTick)) {
+                for (uint8_t nodeId = firstNode; nodeId <= lastNode; ++nodeId) {
+                    double setpoint = step->setpoints[nodeId];
+                    for (const auto &rule : faults_.rulesAt(tick, "limit")) {
+                        if (rule.nodeId == nodeId || rule.nodeId == 0u) {
+                            setpoint = rule.value;
+                            logger_.log(
+                                tick,
+                                "fault_replay",
+                                "FAULT_INJECTED",
+                                "overriding setpoint for limit replay",
+                                nodeId,
+                                ECD_STATE_OFFLINE,
+                                std::nullopt,
+                                "warn");
+                        }
+                    }
+                    sendCommand(tick, nodeId, ECD_COMMAND_EXECUTE, setpoint);
+                }
+                logger_.log(tick, "gateway", "RECIPE_STEP", "executing " + step->name);
+            } else {
+                if (!recipeCompleteLogged_) {
+                    logger_.log(tick, "gateway", "RECIPE_COMPLETE", "recipe completed without active alarms");
+                    recipeCompleteLogged_ = true;
+                }
+                phase_ = Phase::Shutdown;
+                shutdownTick_ = tick;
+                sendCommandToAll(tick, ECD_COMMAND_SHUTDOWN, 0.0);
+            }
+        }
+
+        if (phase_ == Phase::Recover && recoveryStartTick_ >= 0) {
+            if (tick == recoveryStartTick_ + 1) {
+                sendCommandToAll(tick, ECD_COMMAND_RECOVER, 0.0);
+            }
+            if (tick >= recoveryStartTick_ + config_.recoveryHoldTicks && !recoveryCompleteLogged_) {
+                logger_.log(tick, "gateway", "RECOVERY_COMPLETE", "recovery hold elapsed and nodes are available");
+                recoveryCompleteLogged_ = true;
+                phase_ = Phase::Shutdown;
+                shutdownTick_ = tick;
+                sendCommandToAll(tick, ECD_COMMAND_SHUTDOWN, 0.0);
+            }
+        }
+
+        publishNodeFrames(tick);
+        checkMeasurementFreshness(tick);
+
+        if (phase_ == Phase::Shutdown && shutdownTick_ >= 0 && tick >= shutdownTick_ + 3 && allShutdown()) {
+            logger_.log(tick, "gateway", "SIMULATION_COMPLETE", "shutdown acknowledged by all nodes");
+            phase_ = Phase::Complete;
+        }
+    }
+
+    std::cout << "event log: " << logger_.path() << '\n';
+    return 0;
+}
+
+void GatewayController::sendCommand(int tick, uint8_t nodeId, CommandCode command, double value)
+{
+    CanFrame frame = makeCommandFrame(nodeId, command, value, static_cast<uint16_t>(sequence_++));
+    logger_.log(tick, "gateway", "COMMAND_TX", commandName(command) + " to " + nodeName(nodeId), nodeId, ECD_STATE_OFFLINE, frame.id);
+
+    for (const auto &outgoing : faults_.transmit(tick, frame, "gateway_tx", logger_)) {
+        deliverFrame(tick, outgoing);
+    }
+}
+
+void GatewayController::sendCommandToAll(int tick, CommandCode command, double value)
+{
+    for (uint8_t nodeId = firstNode; nodeId <= lastNode; ++nodeId) {
+        sendCommand(tick, nodeId, command, value);
+    }
+}
+
+void GatewayController::deliverFrame(int tick, const CanFrame &frame)
+{
+    if (frame.kind == MessageKind::Command) {
+        auto node = nodes_.find(frame.nodeId);
+        if (node == nodes_.end()) {
+            logger_.log(tick, "gateway", "ROUTE_ERROR", "no node for command frame", frame.nodeId, ECD_STATE_OFFLINE, frame.id, "error");
+            return;
+        }
+
+        for (const auto &response : node->second.handleCommand(tick, frame, logger_)) {
+            for (const auto &outgoing : faults_.transmit(tick, response, "node_tx", logger_)) {
+                deliverFrame(tick, outgoing);
+            }
+        }
+        return;
+    }
+
+    if (!isDeviceResponse(frame)) {
+        return;
+    }
+
+    if (frame.kind == MessageKind::Measurement) {
+        lastMeasurementTick_[frame.nodeId] = tick;
+        logger_.log(
+            tick,
+            "gateway",
+            "MEASUREMENT_RX",
+            nodeName(frame.nodeId) + " value " + std::to_string(frame.value),
+            frame.nodeId,
+            frame.state,
+            frame.id);
+    } else if (frame.kind == MessageKind::Heartbeat) {
+        logger_.log(tick, "gateway", "HEARTBEAT_RX", nodeName(frame.nodeId) + " state " + stateName(frame.state), frame.nodeId, frame.state, frame.id);
+    } else if (frame.kind == MessageKind::Alarm) {
+        logger_.log(tick, "gateway", "ALARM_RX", nodeName(frame.nodeId) + " alarm " + alarmName(frame.alarm), frame.nodeId, frame.state, frame.id, "error");
+        enterRecovery(tick, "alarm frame received from " + nodeName(frame.nodeId));
+    }
+}
+
+void GatewayController::publishNodeFrames(int tick)
+{
+    for (auto &[nodeId, node] : nodes_) {
+        (void)nodeId;
+        for (const auto &frame : node.sample(tick, logger_)) {
+            for (const auto &outgoing : faults_.transmit(tick, frame, "node_tx", logger_)) {
+                deliverFrame(tick, outgoing);
+            }
+        }
+    }
+}
+
+void GatewayController::releaseDelayed(int tick)
+{
+    for (const auto &frame : faults_.release(tick, logger_)) {
+        deliverFrame(tick, frame);
+    }
+}
+
+void GatewayController::applyScheduledFaults(int tick)
+{
+    for (const auto &rule : faults_.rulesAt(tick, "stale")) {
+        auto node = nodes_.find(rule.nodeId);
+        if (node != nodes_.end()) {
+            node->second.holdMeasurementFor(static_cast<int>(rule.value));
+            logger_.log(tick, "fault_replay", "FAULT_INJECTED", "holding measurement for " + node->second.name(), rule.nodeId, node->second.state(), std::nullopt, "warn");
+        }
+    }
+
+    for (const auto &rule : faults_.rulesAt(tick, "invalid_transition")) {
+        const uint8_t target = rule.nodeId == 0u ? ECD_NODE_SERVO : rule.nodeId;
+        logger_.log(tick, "fault_replay", "FAULT_INJECTED", "sending invalid transition command", target, ECD_STATE_OFFLINE, std::nullopt, "warn");
+        sendCommand(tick, target, ECD_COMMAND_EXECUTE, 10.0);
+    }
+
+    for (const auto &rule : faults_.rulesAt(tick, "interrupt_recipe")) {
+        logger_.log(tick, "fault_replay", "FAULT_INJECTED", "recipe interrupted: " + rule.notes, rule.nodeId, ECD_STATE_OFFLINE, std::nullopt, "warn");
+        enterRecovery(tick, "recipe interrupted by replay profile");
+    }
+}
+
+void GatewayController::checkMeasurementFreshness(int tick)
+{
+    if (phase_ == Phase::Recover || phase_ == Phase::Shutdown || phase_ == Phase::Complete) {
+        return;
+    }
+
+    for (const auto &[nodeId, lastTick] : lastMeasurementTick_) {
+        if (lastTick >= 0 && tick - lastTick > config_.staleMeasurementTicks) {
+            logger_.log(tick, "gateway", "ALARM", "stale measurement timeout for " + nodeName(nodeId), nodeId, ECD_STATE_ALARM, std::nullopt, "error");
+            enterRecovery(tick, "stale measurement timeout");
+            return;
+        }
+    }
+}
+
+void GatewayController::enterRecovery(int tick, std::string reason)
+{
+    if (phase_ == Phase::Recover || phase_ == Phase::Shutdown || phase_ == Phase::Complete) {
+        return;
+    }
+
+    phase_ = Phase::Recover;
+    recoveryStartTick_ = tick;
+    logger_.log(tick, "gateway", "RECOVERY_START", reason, 0, ECD_STATE_RECOVERING, std::nullopt, "warn");
+}
+
+bool GatewayController::allReadyForExecution() const
+{
+    return std::all_of(nodes_.begin(), nodes_.end(), [](const auto &entry) {
+        const auto nodeId = entry.first;
+        const auto state = entry.second.state();
+        if (nodeId == ECD_NODE_AXIS || nodeId == ECD_NODE_SERVO) {
+            return state == ECD_STATE_HOMED || state == ECD_STATE_EXECUTING;
+        }
+        return state == ECD_STATE_READY || state == ECD_STATE_EXECUTING;
+    });
+}
+
+bool GatewayController::allShutdown() const
+{
+    return std::all_of(nodes_.begin(), nodes_.end(), [](const auto &entry) {
+        return entry.second.state() == ECD_STATE_SHUTDOWN;
+    });
+}
+
+const RecipeStep *GatewayController::activeStep(int executionTick) const
+{
+    int cursor = 0;
+    for (const auto &step : recipe_.steps) {
+        cursor += step.durationTicks;
+        if (executionTick < cursor) {
+            return &step;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace ecd
