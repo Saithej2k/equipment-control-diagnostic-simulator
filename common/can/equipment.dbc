@@ -9,7 +9,7 @@ NS_ :
 
 BS_:
 
-BU_: Gateway Axis Servo Pump FlowController PressureSensor TemperatureSensor
+BU_: Gateway Axis Servo Pump FlowController PressureSensor TemperatureSensor RfGenerator
 
 BO_ 257 AxisCommand: 8 Gateway
  SG_ NodeId : 0|8@1+ (1,0) [1|6] "" Axis
@@ -43,7 +43,28 @@ BO_ 769 AxisAlarm: 8 Axis
  SG_ State : 16|8@1+ (1,0) [0|9] "" Gateway
  SG_ Sequence : 24|16@1+ (1,0) [0|65535] "" Gateway
 
-VAL_ 257 Command 0 "None" 1 "Initialize" 2 "Calibrate" 3 "Home" 4 "Execute" 5 "Shutdown" 6 "Recover";
-VAL_ 385 State 0 "Offline" 1 "Initializing" 2 "Ready" 3 "Calibrating" 4 "Homing" 5 "Homed" 6 "Executing" 7 "Alarm" 8 "Shutdown" 9 "Recovering";
-VAL_ 769 Alarm 0 "None" 1 "InvalidTransition" 2 "LimitViolation" 3 "StaleMeasurement" 4 "FrameError" 5 "RecipeInterrupted";
+BO_ 519 RfGeneratorRpdo: 8 Gateway
+ SG_ RfSetpointW : 0|16@1+ (1,0) [0|1500] "W" RfGenerator
+ SG_ RfMode : 16|8@1+ (1,0) [0|1] "" RfGenerator
+ SG_ RfRampWPerTick : 24|16@1+ (1,0) [0|1500] "W/tick" RfGenerator
+ SG_ RfEnable : 40|8@1+ (1,0) [0|1] "" RfGenerator
+ SG_ Sequence : 48|8@1+ (1,0) [0|255] "" RfGenerator
 
+BO_ 647 RfGeneratorPowerTpdo: 8 RfGenerator
+ SG_ RfForwardPowerW : 0|16@1+ (1,0) [0|1500] "W" Gateway
+ SG_ RfReflectedPowerW : 16|16@1+ (1,0) [0|1500] "W" Gateway
+ SG_ RfDeliveredPowerW : 32|16@1+ (1,0) [0|1500] "W" Gateway
+ SG_ Sequence : 48|8@1+ (1,0) [0|255] "" Gateway
+
+BO_ 903 RfGeneratorStatusTpdo: 8 RfGenerator
+ SG_ RfMatchPosition : 0|16@1- (1,0) [-32768|32767] "" Gateway
+ SG_ RfState : 16|8@1+ (1,0) [0|15] "" Gateway
+ SG_ RfFaultFlags : 24|8@1+ (1,0) [0|255] "" Gateway
+ SG_ Sequence : 32|16@1+ (1,0) [0|65535] "" Gateway
+
+VAL_ 257 Command 0 "None" 1 "Initialize" 2 "Calibrate" 3 "Home" 4 "Execute" 5 "Shutdown" 6 "Recover";
+VAL_ 385 State 0 "Offline" 1 "Initializing" 2 "Ready" 3 "Calibrating" 4 "Homing" 5 "Homed" 6 "Executing" 7 "Alarm" 8 "Shutdown" 9 "Recovering" 10 "Standby" 11 "Ramp" 12 "MatchTune" 13 "Regulate" 14 "Fault" 15 "Safe";
+VAL_ 769 Alarm 0 "None" 1 "InvalidTransition" 2 "LimitViolation" 3 "StaleMeasurement" 4 "FrameError" 5 "RecipeInterrupted" 6 "ReflectedPowerTrip" 7 "StrikeTimeout" 8 "OverTemperature";
+VAL_ 519 RfMode 0 "Forward" 1 "Delivered";
+VAL_ 903 RfState 0 "Offline" 10 "Standby" 11 "Ramp" 12 "MatchTune" 13 "Regulate" 14 "Fault" 15 "Safe";
+VAL_ 903 RfFaultFlags 0 "None" 1 "ReflectedPower" 2 "StrikeTimeout" 4 "OverTemperature" 8 "SetpointRange";

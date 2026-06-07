@@ -62,7 +62,7 @@ Recipe loadRecipe(const std::string &path)
         }
 
         const auto fields = splitCsvLine(line);
-        if (fields.size() != 8) {
+        if (fields.size() != 10) {
             throw std::runtime_error("invalid recipe row: " + line);
         }
 
@@ -75,6 +75,9 @@ Recipe loadRecipe(const std::string &path)
         step.setpoints[ECD_NODE_FLOW] = std::stod(fields[5]);
         step.setpoints[ECD_NODE_PRESSURE] = std::stod(fields[6]);
         step.setpoints[ECD_NODE_TEMPERATURE] = std::stod(fields[7]);
+        step.setpoints[ECD_NODE_RF_GENERATOR] = std::stod(fields[8]);
+        step.rfRampRateW = static_cast<uint16_t>(std::stoul(fields[9]));
+        step.rfMode = ECD_RF_MODE_DELIVERED;
         recipe.steps.push_back(step);
     }
 
@@ -86,4 +89,3 @@ Recipe loadRecipe(const std::string &path)
 }
 
 } // namespace ecd
-

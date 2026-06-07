@@ -10,7 +10,9 @@ namespace ecd {
 struct RecipeStep {
     std::string name;
     int durationTicks = 0;
-    std::array<double, 7> setpoints{};
+    std::array<double, 8> setpoints{};
+    uint16_t rfRampRateW = 80;
+    uint8_t rfMode = 1;
 };
 
 struct Recipe {
@@ -21,4 +23,3 @@ struct Recipe {
 Recipe loadRecipe(const std::string &path);
 
 } // namespace ecd
-

@@ -27,7 +27,8 @@ FIRMWARE_SOURCES := \
 	firmware/freertos_nodes/src/pump_node.c \
 	firmware/freertos_nodes/src/flow_controller_node.c \
 	firmware/freertos_nodes/src/pressure_sensor_node.c \
-	firmware/freertos_nodes/src/temperature_sensor_node.c
+	firmware/freertos_nodes/src/temperature_sensor_node.c \
+	firmware/freertos_nodes/src/rf_generator_node.c
 
 GATEWAY_OBJECTS := $(GATEWAY_SOURCES:%.cpp=$(BUILD_DIR)/%.o)
 FIRMWARE_OBJECTS := $(FIRMWARE_SOURCES:%.c=$(BUILD_DIR)/%.o)
@@ -62,6 +63,12 @@ replay: gateway
 		--fault configs/fault_profiles/replay_faults.csv \
 		--log $(BUILD_DIR)/fault-replay-events.jsonl
 
+rf-replay: gateway
+	$(BUILD_DIR)/gateway-sim \
+		--config configs/bench.cfg \
+		--recipe recipes/axis_flow_recipe.csv \
+		--fault configs/fault_profiles/rf_generator_trip.csv \
+		--log $(BUILD_DIR)/rf-generator-trip-events.jsonl
+
 clean:
 	rm -rf $(BUILD_DIR)
-

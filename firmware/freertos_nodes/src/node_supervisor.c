@@ -230,6 +230,18 @@ const char *ecd_state_name(ecd_node_state_t state)
         return "Shutdown";
     case ECD_STATE_RECOVERING:
         return "Recovering";
+    case ECD_STATE_STANDBY:
+        return "Standby";
+    case ECD_STATE_RAMP:
+        return "Ramp";
+    case ECD_STATE_MATCH_TUNE:
+        return "MatchTune";
+    case ECD_STATE_REGULATE:
+        return "Regulate";
+    case ECD_STATE_FAULT:
+        return "Fault";
+    case ECD_STATE_SAFE:
+        return "Safe";
     default:
         return "Unknown";
     }
@@ -250,8 +262,13 @@ const char *ecd_alarm_name(ecd_alarm_code_t alarm)
         return "FrameError";
     case ECD_ALARM_RECIPE_INTERRUPTED:
         return "RecipeInterrupted";
+    case ECD_ALARM_REFLECTED_POWER_TRIP:
+        return "ReflectedPowerTrip";
+    case ECD_ALARM_STRIKE_TIMEOUT:
+        return "StrikeTimeout";
+    case ECD_ALARM_OVER_TEMPERATURE:
+        return "OverTemperature";
     default:
         return "Unknown";
     }
 }
-

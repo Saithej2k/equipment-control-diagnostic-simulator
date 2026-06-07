@@ -1,0 +1,3 @@
+tick,action,frame_id,node_id,value,notes
+11,mismatch,0x000,7,0.92,start highly mismatched generator load
+23,mismatch,0x000,7,0.94,hold mismatch high long enough for reflected trip

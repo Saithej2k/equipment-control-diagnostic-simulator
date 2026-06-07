@@ -16,7 +16,8 @@ typedef enum {
     ECD_KIND_PUMP,
     ECD_KIND_FLOW_CONTROLLER,
     ECD_KIND_PRESSURE_SENSOR,
-    ECD_KIND_TEMPERATURE_SENSOR
+    ECD_KIND_TEMPERATURE_SENSOR,
+    ECD_KIND_RF_GENERATOR
 } ecd_node_kind_t;
 
 typedef struct {
@@ -57,4 +58,3 @@ const char *ecd_alarm_name(ecd_alarm_code_t alarm);
 #endif
 
 #endif
-

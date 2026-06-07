@@ -38,6 +38,7 @@ private:
     };
 
     void sendCommand(int tick, uint8_t nodeId, CommandCode command, double value);
+    void sendRfCommand(int tick, const RecipeStep &step);
     void sendCommandToAll(int tick, CommandCode command, double value);
     void deliverFrame(int tick, const CanFrame &frame);
     void publishNodeFrames(int tick);
@@ -67,4 +68,3 @@ private:
 };
 
 } // namespace ecd
-

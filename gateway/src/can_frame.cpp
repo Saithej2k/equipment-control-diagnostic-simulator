@@ -21,6 +21,18 @@ void putI16(std::array<uint8_t, ECD_CAN_DLC> &data, int16_t value)
     data[3] = static_cast<uint8_t>((value >> 8) & 0xff);
 }
 
+void putU16At(std::array<uint8_t, ECD_CAN_DLC> &data, size_t offset, uint16_t value)
+{
+    data[offset] = static_cast<uint8_t>(value & 0xffu);
+    data[offset + 1] = static_cast<uint8_t>((value >> 8) & 0xffu);
+}
+
+void putI16At(std::array<uint8_t, ECD_CAN_DLC> &data, size_t offset, int16_t value)
+{
+    data[offset] = static_cast<uint8_t>(value & 0xff);
+    data[offset + 1] = static_cast<uint8_t>((value >> 8) & 0xff);
+}
+
 void putSequence(std::array<uint8_t, ECD_CAN_DLC> &data, uint16_t sequence, size_t offset)
 {
     data[offset] = static_cast<uint8_t>(sequence & 0xffu);
@@ -47,6 +59,26 @@ CanFrame makeCommandFrame(uint8_t nodeId, CommandCode command, double value, uin
     frame.data[1] = static_cast<uint8_t>(command);
     putI16(frame.data, scaled(value));
     putSequence(frame.data, sequence, 4);
+    frame.data[7] = checksum(frame);
+    return frame;
+}
+
+CanFrame makeRfGeneratorRpdo(uint16_t setpointW, uint8_t mode, uint16_t rampRate, bool enable, uint16_t sequence)
+{
+    CanFrame frame;
+    frame.id = ecd_canopen_rpdo1_id(ECD_NODE_RF_GENERATOR);
+    frame.nodeId = ECD_NODE_RF_GENERATOR;
+    frame.kind = MessageKind::Command;
+    frame.command = enable ? ECD_COMMAND_RF_ENABLE : ECD_COMMAND_RF_DISABLE;
+    frame.value = static_cast<double>(setpointW);
+    frame.regulationMode = mode;
+    frame.rampRate = rampRate;
+    frame.sequence = sequence;
+    putU16At(frame.data, 0, setpointW);
+    frame.data[2] = mode;
+    putU16At(frame.data, 3, rampRate);
+    frame.data[5] = enable ? 1u : 0u;
+    frame.data[6] = static_cast<uint8_t>(sequence & 0xffu);
     frame.data[7] = checksum(frame);
     return frame;
 }
@@ -102,6 +134,50 @@ CanFrame makeAlarmFrame(uint8_t nodeId, NodeState state, AlarmCode alarm, uint16
     return frame;
 }
 
+CanFrame makeRfPowerTpdo(double forwardPower, double reflectedPower, double deliveredPower, uint16_t sequence)
+{
+    CanFrame frame;
+    frame.id = ecd_canopen_tpdo1_id(ECD_NODE_RF_GENERATOR);
+    frame.nodeId = ECD_NODE_RF_GENERATOR;
+    frame.kind = MessageKind::RfPower;
+    frame.state = ECD_STATE_REGULATE;
+    frame.forwardPower = forwardPower;
+    frame.reflectedPower = reflectedPower;
+    frame.deliveredPower = deliveredPower;
+    frame.value = forwardPower;
+    frame.sequence = sequence;
+    putU16At(frame.data, 0, static_cast<uint16_t>(forwardPower));
+    putU16At(frame.data, 2, static_cast<uint16_t>(reflectedPower));
+    putU16At(frame.data, 4, static_cast<uint16_t>(deliveredPower));
+    frame.data[6] = static_cast<uint8_t>(sequence & 0xffu);
+    frame.data[7] = checksum(frame);
+    return frame;
+}
+
+CanFrame makeRfStatusTpdo(
+    int16_t matchPosition,
+    NodeState state,
+    uint8_t faultFlags,
+    AlarmCode alarm,
+    uint16_t sequence)
+{
+    CanFrame frame;
+    frame.id = ecd_canopen_tpdo2_id(ECD_NODE_RF_GENERATOR);
+    frame.nodeId = ECD_NODE_RF_GENERATOR;
+    frame.kind = MessageKind::RfStatus;
+    frame.state = state;
+    frame.alarm = alarm;
+    frame.matchPosition = matchPosition;
+    frame.faultFlags = faultFlags;
+    frame.sequence = sequence;
+    putI16At(frame.data, 0, matchPosition);
+    frame.data[2] = static_cast<uint8_t>(state);
+    frame.data[3] = faultFlags;
+    putSequence(frame.data, sequence, 4);
+    frame.data[7] = checksum(frame);
+    return frame;
+}
+
 std::string hexId(uint32_t id)
 {
     std::ostringstream stream;
@@ -137,6 +213,8 @@ std::string nodeName(uint8_t nodeId)
         return "pressure_sensor";
     case ECD_NODE_TEMPERATURE:
         return "temperature_sensor";
+    case ECD_NODE_RF_GENERATOR:
+        return "rf_generator";
     default:
         return "gateway";
     }
@@ -165,6 +243,18 @@ std::string stateName(NodeState state)
         return "Shutdown";
     case ECD_STATE_RECOVERING:
         return "Recovering";
+    case ECD_STATE_STANDBY:
+        return "Standby";
+    case ECD_STATE_RAMP:
+        return "Ramp";
+    case ECD_STATE_MATCH_TUNE:
+        return "MatchTune";
+    case ECD_STATE_REGULATE:
+        return "Regulate";
+    case ECD_STATE_FAULT:
+        return "Fault";
+    case ECD_STATE_SAFE:
+        return "Safe";
     default:
         return "Unknown";
     }
@@ -187,6 +277,10 @@ std::string commandName(CommandCode command)
         return "Shutdown";
     case ECD_COMMAND_RECOVER:
         return "Recover";
+    case ECD_COMMAND_RF_ENABLE:
+        return "RfEnable";
+    case ECD_COMMAND_RF_DISABLE:
+        return "RfDisable";
     default:
         return "Unknown";
     }
@@ -207,6 +301,12 @@ std::string alarmName(AlarmCode alarm)
         return "FrameError";
     case ECD_ALARM_RECIPE_INTERRUPTED:
         return "RecipeInterrupted";
+    case ECD_ALARM_REFLECTED_POWER_TRIP:
+        return "ReflectedPowerTrip";
+    case ECD_ALARM_STRIKE_TIMEOUT:
+        return "StrikeTimeout";
+    case ECD_ALARM_OVER_TEMPERATURE:
+        return "OverTemperature";
     default:
         return "Unknown";
     }
@@ -225,10 +325,13 @@ std::string messageKindName(MessageKind kind)
         return "Alarm";
     case MessageKind::RecipeControl:
         return "RecipeControl";
+    case MessageKind::RfPower:
+        return "RfPower";
+    case MessageKind::RfStatus:
+        return "RfStatus";
     default:
         return "Unknown";
     }
 }
 
 } // namespace ecd
-

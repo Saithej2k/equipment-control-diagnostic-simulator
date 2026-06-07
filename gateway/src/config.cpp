@@ -42,6 +42,16 @@ void assign(BenchConfig &config, const std::string &key, const std::string &valu
         config.maxPressureKpa = number;
     } else if (key == "max_temperature_c") {
         config.maxTemperatureC = number;
+    } else if (key == "max_generator_power_w") {
+        config.maxGeneratorPowerW = number;
+    } else if (key == "rf_reflected_trip_w") {
+        config.rfReflectedTripW = number;
+    } else if (key == "rf_reflected_trip_ticks") {
+        config.rfReflectedTripTicks = static_cast<int>(number);
+    } else if (key == "rf_strike_timeout_ticks") {
+        config.rfStrikeTimeoutTicks = static_cast<int>(number);
+    } else if (key == "rf_over_temp_c") {
+        config.rfOverTempC = number;
     }
 }
 
@@ -93,10 +103,11 @@ double limitForNode(const BenchConfig &config, uint8_t nodeId)
         return config.maxPressureKpa;
     case ECD_NODE_TEMPERATURE:
         return config.maxTemperatureC;
+    case ECD_NODE_RF_GENERATOR:
+        return config.maxGeneratorPowerW;
     default:
         return 0.0;
     }
 }
 
 } // namespace ecd
-

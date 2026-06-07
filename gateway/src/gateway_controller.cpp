@@ -9,11 +9,15 @@ namespace ecd {
 namespace {
 
 constexpr uint8_t firstNode = ECD_NODE_AXIS;
-constexpr uint8_t lastNode = ECD_NODE_TEMPERATURE;
+constexpr uint8_t lastNode = ECD_NODE_RF_GENERATOR;
 
 bool isDeviceResponse(const CanFrame &frame)
 {
-    return frame.kind == MessageKind::Heartbeat || frame.kind == MessageKind::Measurement || frame.kind == MessageKind::Alarm;
+    return frame.kind == MessageKind::Heartbeat
+        || frame.kind == MessageKind::Measurement
+        || frame.kind == MessageKind::Alarm
+        || frame.kind == MessageKind::RfPower
+        || frame.kind == MessageKind::RfStatus;
 }
 
 } // namespace
@@ -31,6 +35,7 @@ GatewayController::GatewayController(GatewayOptions options)
     nodes_.emplace(ECD_NODE_FLOW, DeviceNode(ECD_NODE_FLOW, "flow_controller", limitForNode(config_, ECD_NODE_FLOW), 0.30, false));
     nodes_.emplace(ECD_NODE_PRESSURE, DeviceNode(ECD_NODE_PRESSURE, "pressure_sensor", limitForNode(config_, ECD_NODE_PRESSURE), 0.48, false));
     nodes_.emplace(ECD_NODE_TEMPERATURE, DeviceNode(ECD_NODE_TEMPERATURE, "temperature_sensor", limitForNode(config_, ECD_NODE_TEMPERATURE), 0.18, false));
+    nodes_.emplace(ECD_NODE_RF_GENERATOR, DeviceNode(ECD_NODE_RF_GENERATOR, "rf_generator", limitForNode(config_, ECD_NODE_RF_GENERATOR), 0.20, false, DeviceModel::RfGenerator));
 
     for (uint8_t nodeId = firstNode; nodeId <= lastNode; ++nodeId) {
         lastMeasurementTick_[nodeId] = -1;
@@ -90,6 +95,12 @@ int GatewayController::run()
                                 "warn");
                         }
                     }
+                    if (nodeId == ECD_NODE_RF_GENERATOR) {
+                        RecipeStep rfStep = *step;
+                        rfStep.setpoints[ECD_NODE_RF_GENERATOR] = setpoint;
+                        sendRfCommand(tick, rfStep);
+                        continue;
+                    }
                     sendCommand(tick, nodeId, ECD_COMMAND_EXECUTE, setpoint);
                 }
                 logger_.log(tick, "gateway", "RECIPE_STEP", "executing " + step->name);
@@ -140,6 +151,30 @@ void GatewayController::sendCommand(int tick, uint8_t nodeId, CommandCode comman
     }
 }
 
+void GatewayController::sendRfCommand(int tick, const RecipeStep &step)
+{
+    const auto setpoint = static_cast<uint16_t>(std::max(0.0, step.setpoints[ECD_NODE_RF_GENERATOR]));
+    CanFrame frame = makeRfGeneratorRpdo(
+        setpoint,
+        step.rfMode,
+        step.rfRampRateW,
+        setpoint > 0,
+        static_cast<uint16_t>(sequence_++));
+
+    logger_.log(
+        tick,
+        "gateway",
+        "RF_RPDO_TX",
+        "RF setpoint " + std::to_string(setpoint) + " W ramp " + std::to_string(step.rfRampRateW),
+        ECD_NODE_RF_GENERATOR,
+        ECD_STATE_OFFLINE,
+        frame.id);
+
+    for (const auto &outgoing : faults_.transmit(tick, frame, "gateway_tx", logger_)) {
+        deliverFrame(tick, outgoing);
+    }
+}
+
 void GatewayController::sendCommandToAll(int tick, CommandCode command, double value)
 {
     for (uint8_t nodeId = firstNode; nodeId <= lastNode; ++nodeId) {
@@ -178,6 +213,29 @@ void GatewayController::deliverFrame(int tick, const CanFrame &frame)
             frame.nodeId,
             frame.state,
             frame.id);
+    } else if (frame.kind == MessageKind::RfPower) {
+        lastMeasurementTick_[frame.nodeId] = tick;
+        logger_.log(
+            tick,
+            "gateway",
+            "RF_POWER_RX",
+            "forward " + std::to_string(frame.forwardPower) + " W reflected " + std::to_string(frame.reflectedPower) + " W delivered " + std::to_string(frame.deliveredPower) + " W",
+            frame.nodeId,
+            frame.state,
+            frame.id);
+    } else if (frame.kind == MessageKind::RfStatus) {
+        logger_.log(
+            tick,
+            "gateway",
+            "RF_STATUS_RX",
+            "match " + std::to_string(frame.matchPosition) + " state " + stateName(frame.state) + " faults " + std::to_string(frame.faultFlags),
+            frame.nodeId,
+            frame.state,
+            frame.id,
+            frame.faultFlags == 0 ? "info" : "warn");
+        if (frame.faultFlags != 0u) {
+            enterRecovery(tick, "RF generator interlock flags surfaced on TPDO2");
+        }
     } else if (frame.kind == MessageKind::Heartbeat) {
         logger_.log(tick, "gateway", "HEARTBEAT_RX", nodeName(frame.nodeId) + " state " + stateName(frame.state), frame.nodeId, frame.state, frame.id);
     } else if (frame.kind == MessageKind::Alarm) {
@@ -212,6 +270,30 @@ void GatewayController::applyScheduledFaults(int tick)
         if (node != nodes_.end()) {
             node->second.holdMeasurementFor(static_cast<int>(rule.value));
             logger_.log(tick, "fault_replay", "FAULT_INJECTED", "holding measurement for " + node->second.name(), rule.nodeId, node->second.state(), std::nullopt, "warn");
+        }
+    }
+
+    for (const auto &rule : faults_.rulesAt(tick, "mismatch")) {
+        auto node = nodes_.find(rule.nodeId == 0u ? ECD_NODE_RF_GENERATOR : rule.nodeId);
+        if (node != nodes_.end()) {
+            node->second.injectMismatch(rule.value);
+            logger_.log(
+                tick,
+                "fault_replay",
+                "FAULT_INJECTED",
+                "RF mismatch forced to " + std::to_string(rule.value),
+                node->first,
+                node->second.state(),
+                std::nullopt,
+                "warn");
+        }
+    }
+
+    for (const auto &rule : faults_.rulesAt(tick, "over_temp")) {
+        auto node = nodes_.find(rule.nodeId == 0u ? ECD_NODE_RF_GENERATOR : rule.nodeId);
+        if (node != nodes_.end()) {
+            node->second.injectOverTemperature();
+            logger_.log(tick, "fault_replay", "FAULT_INJECTED", "RF over-temperature forced", node->first, node->second.state(), std::nullopt, "warn");
         }
     }
 
@@ -261,6 +343,9 @@ bool GatewayController::allReadyForExecution() const
         if (nodeId == ECD_NODE_AXIS || nodeId == ECD_NODE_SERVO) {
             return state == ECD_STATE_HOMED || state == ECD_STATE_EXECUTING;
         }
+        if (nodeId == ECD_NODE_RF_GENERATOR) {
+            return state == ECD_STATE_STANDBY || state == ECD_STATE_SAFE || state == ECD_STATE_RAMP || state == ECD_STATE_MATCH_TUNE || state == ECD_STATE_REGULATE;
+        }
         return state == ECD_STATE_READY || state == ECD_STATE_EXECUTING;
     });
 }
@@ -268,6 +353,9 @@ bool GatewayController::allReadyForExecution() const
 bool GatewayController::allShutdown() const
 {
     return std::all_of(nodes_.begin(), nodes_.end(), [](const auto &entry) {
+        if (entry.first == ECD_NODE_RF_GENERATOR) {
+            return entry.second.state() == ECD_STATE_SAFE || entry.second.state() == ECD_STATE_SHUTDOWN;
+        }
         return entry.second.state() == ECD_STATE_SHUTDOWN;
     });
 }
